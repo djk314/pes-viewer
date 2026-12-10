@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="fabric" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#2a3242"/>
+      <stop offset="100%" stop-color="#191f2a"/>
+    </radialGradient>
+    <linearGradient id="hoopWood" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e2b478"/>
+      <stop offset="50%" stop-color="#c68d4b"/>
+      <stop offset="100%" stop-color="#96622c"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b58d3d"/>
+      <stop offset="50%" stop-color="#f5d982"/>
+      <stop offset="100%" stop-color="#9c752b"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="50%" stop-color="#c6d0dc"/>
+      <stop offset="100%" stop-color="#7d8a99"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Brass screw & clasp at top of embroidery hoop -->
+  <rect x="114" y="14" width="28" height="20" rx="4" fill="url(#brass)" stroke="#5c4314" stroke-width="2"/>
+  <rect x="92" y="20" width="72" height="8" rx="3" fill="url(#brass)" stroke="#5c4314" stroke-width="2"/>
+  <rect x="86" y="18" width="10" height="12" rx="2" fill="url(#brass)" stroke="#5c4314" stroke-width="2"/>
+  <rect x="160" y="18" width="10" height="12" rx="2" fill="url(#brass)" stroke="#5c4314" stroke-width="2"/>
+
+  <!-- Outer wooden hoop -->
+  <circle cx="128" cy="136" r="102" fill="url(#hoopWood)" stroke="#6d431b" stroke-width="3"/>
+  <!-- Inner hoop ring -->
+  <circle cx="128" cy="136" r="88" fill="url(#fabric)" stroke="#7a4c20" stroke-width="4"/>
+
+  <!-- Subtle fabric weave grid -->
+  <g stroke="#ffffff" stroke-opacity="0.06" stroke-width="1">
+    <line x1="56" y1="96" x2="200" y2="96"/>
+    <line x1="46" y1="116" x2="210" y2="116"/>
+    <line x1="42" y1="136" x2="214" y2="136"/>
+    <line x1="46" y1="156" x2="210" y2="156"/>
+    <line x1="56" y1="176" x2="200" y2="176"/>
+    <line x1="88" y1="62" x2="88" y2="210"/>
+    <line x1="108" y1="52" x2="108" y2="220"/>
+    <line x1="128" y1="50" x2="128" y2="222"/>
+    <line x1="148" y1="52" x2="148" y2="220"/>
+    <line x1="168" y1="62" x2="168" y2="210"/>
+  </g>
+
+  <!-- Embroidered leaf stems -->
+  <path d="M128 192 Q128 158 128 134" fill="none" stroke="#37a923" stroke-width="6" stroke-linecap="round" stroke-dasharray="10 5"/>
+  <path d="M128 176 Q100 168 88 148 Q112 152 128 176 Z" fill="#00934c" stroke="#6bd38a" stroke-width="3" stroke-dasharray="7 4"/>
+  <path d="M128 176 Q156 168 168 148 Q144 152 128 176 Z" fill="#00934c" stroke="#6bd38a" stroke-width="3" stroke-dasharray="7 4"/>
+
+  <!-- Embroidered flower petals (stitched outline + fill) -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128 124 C106 94 114 68 128 68 C142 68 150 94 128 124 Z" fill="#ec0000" stroke="#ff7a7a" stroke-width="3" stroke-dasharray="8 4"/>
+    <path d="M128 124 C158 102 184 110 184 124 C184 138 158 146 128 124 Z" fill="#ff6805" stroke="#ffbd42" stroke-width="3" stroke-dasharray="8 4"/>
+    <path d="M128 124 C150 154 142 180 128 180 C114 180 106 154 128 124 Z" fill="#ec0000" stroke="#ff7a7a" stroke-width="3" stroke-dasharray="8 4"/>
+    <path d="M128 124 C98 146 72 138 72 124 C72 110 98 102 128 124 Z" fill="#ff6805" stroke="#ffbd42" stroke-width="3" stroke-dasharray="8 4"/>
+    <circle cx="128" cy="124" r="15" fill="#ffe600" stroke="#fff06c" stroke-width="3" stroke-dasharray="5 3"/>
+  </g>
+
+  <!-- Flowing thread trailing from needle -->
+  <path d="M196 58 C222 44 238 82 214 106 C194 126 226 154 202 178" fill="none" stroke="#3ca0ff" stroke-width="4.5" stroke-linecap="round"/>
+
+  <!-- Diagonal sewing needle -->
+  <g transform="translate(168, 86) rotate(-42)">
+    <path d="M-36 -3.5 L34 -2.2 L46 0 L34 2.2 L-36 3.5 Z" fill="url(#steel)" stroke="#4c5663" stroke-width="1.4"/>
+    <ellipse cx="-24" cy="0" rx="6.5" ry="1.4" fill="#191f2a"/>
+  </g>
+</svg>
