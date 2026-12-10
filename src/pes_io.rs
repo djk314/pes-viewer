@@ -276,20 +276,29 @@ fn build_pec(stitches: &[Stitch], palette: &[u8], name: &str) -> Result<Vec<u8>,
     pec.raw(&[0xFF, 0x00]);
     pec.u8(6); // thumbnail width in bytes
     pec.u8(38); // thumbnail height in pixels
-    pec.raw(&[0x20, 0x20, 0x20, 0x20, 0x64, 0x20, 0x00, 0x20, 0x00, 0x20, 0x20, 0x20]);
+    // Bytes 36..47: twelve 0x20 filler bytes, as in libpes and pyembroidery.
+    pec.raw(&[0x20; 12]);
     pec.u8((palette.len() - 1) as u8);
     pec.raw(palette);
     pec.0.resize(PEC_HEADER_LEN, 0x20);
 
-    // --- second part, 20 bytes ---
-    let thumb_offset = (20 + body.len()) as u32;
-    pec.raw(&[0x00, 0x00]);
-    pec.raw(&thumb_offset.to_le_bytes()[..3]); // 24-bit offset
-    pec.raw(&[0x31, 0xFF, 0xF0]);
-    pec.raw(&(width as i16).to_le_bytes());
-    pec.raw(&(height as i16).to_le_bytes());
-    pec.raw(&[0xE0, 0x01, 0xB0, 0x01]);
-    pec.raw(&[0x90, 0x00, 0x90, 0x00]); // origin offsets (design starts at its minimum)
+    // --- second part, 20 bytes, libpes layout ---
+    // The thumbnail offset is a 16-bit value read by the machine at byte 514,
+    // so guard against designs whose stitch data would not fit.
+    if 20 + body.len() > u16::MAX as usize {
+        return Err("stitch data exceeds 64 KiB; the PEC thumbnail offset is 16-bit".into());
+    }
+    let thumb_offset = (20 + body.len()) as u16;
+    pec.u16(0x0000);
+    pec.u16(thumb_offset);       // offset to the first thumbnail, relative to this block
+    pec.u16(0x3100);             // flag bytes, little-endian: 0x00 0x31
+    pec.u16(0xF0FF);             // flag bytes, little-endian: 0xFF 0xF0
+    pec.u16(width as u16);
+    pec.u16(height as u16);
+    pec.u16(0x01E0);
+    pec.u16(0x01B0);
+    pec.u16(0x0000);             // design origin fields: libpes marks them unknown, writes 0
+    pec.u16(0x0000);
 
     pec.raw(&body);
 

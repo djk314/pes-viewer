@@ -800,7 +800,10 @@ fn encode_delta(d: i32, is_jump: bool, out: &mut Vec<u8>) {
     if !is_jump && (-64..=63).contains(&rem) {
         out.push((rem as u8) & 0x7F);
     } else {
-        let flag = if is_jump { 0xA0 } else { 0x80 };
+        // PEC long-form flags: bit7 = long, bit4 = jump, bit5 = trim.
+        // Jumps are emitted with the jump flag (0x10), not the trim flag (0x20),
+        // matching libpes/pyembroidery; the machine trims on jumps by itself.
+        let flag = if is_jump { 0x90 } else { 0x80 };
         let val = (rem as u16) & 0x0FFF;
         out.push(flag | ((val >> 8) as u8));
         out.push((val & 0xFF) as u8);
@@ -921,11 +924,14 @@ fn export_pes_v6(layers: &[EmbroideryLayer], path: &Path) -> Result<(), String> 
     let thumb_offset = (20 + pec_stitches.len()) as u16;
     pec.extend_from_slice(&[0x00, 0x00]);
     pec.extend_from_slice(&thumb_offset.to_le_bytes());
-    pec.extend_from_slice(&[0x31, 0xFF, 0xF0, 0x00]);
+    pec.extend_from_slice(&0x3100u16.to_le_bytes());
+    pec.extend_from_slice(&0xF0FFu16.to_le_bytes());
     pec.extend_from_slice(&width.to_le_bytes());
     pec.extend_from_slice(&height.to_le_bytes());
-    pec.extend_from_slice(&[0xE0, 0x01, 0xB0, 0x01]);
-    pec.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+    pec.extend_from_slice(&0x01E0u16.to_le_bytes());
+    pec.extend_from_slice(&0x01B0u16.to_le_bytes());
+    pec.extend_from_slice(&0x0000u16.to_le_bytes());
+    pec.extend_from_slice(&0x0000u16.to_le_bytes());
 
     pec.extend_from_slice(&pec_stitches);
 
