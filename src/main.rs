@@ -708,7 +708,9 @@ fn parse_pes(data: &[u8]) -> Result<(Vec<Stitch>, Vec<u8>), String> {
         pec.get(49..49 + n).ok_or("truncated PEC palette")?.to_vec()
     };
 
-    let thumb_off = u16::from_le_bytes([pec[PEC_HEADER_LEN + 2], pec[PEC_HEADER_LEN + 3]]) as usize;
+    let thumb_off = pec[PEC_HEADER_LEN + 2] as usize
+        | ((pec[PEC_HEADER_LEN + 3] as usize) << 8)
+        | ((pec[PEC_HEADER_LEN + 4] as usize) << 16);
     let mut end = pec.len();
     if thumb_off > 20 && PEC_HEADER_LEN + thumb_off <= pec.len() {
         end = PEC_HEADER_LEN + thumb_off;
@@ -789,24 +791,32 @@ fn decode_stitches(d: &[u8]) -> Vec<Stitch> {
 // PES v6 Encoding (Merged Layers)
 // ---------------------------------------------------------------------------
 
-fn encode_delta(d: i32, is_jump: bool, out: &mut Vec<u8>) {
-    let mut rem = d;
-    while rem.abs() > 2047 {
-        let step = rem.signum() * 2047;
-        encode_delta(step, true, out);
-        rem -= step;
+fn encode_long_axis(d: i32, is_jump: bool, out: &mut Vec<u8>) {
+    // PEC long-form flags: bit7 = long, bit4 = jump, bit5 = trim.
+    let flag = if is_jump { 0x90 } else { 0x80 };
+    let val = (d as u16) & 0x0FFF;
+    out.push(flag | ((val >> 8) as u8));
+    out.push((val & 0xFF) as u8);
+}
+
+fn encode_pec_pair(dx: i32, dy: i32, is_jump: bool, out: &mut Vec<u8>) {
+    let mut rem_x = dx;
+    let mut rem_y = dy;
+    while rem_x.abs() > 2047 || rem_y.abs() > 2047 {
+        let step_x = rem_x.clamp(-2047, 2047);
+        let step_y = rem_y.clamp(-2047, 2047);
+        encode_long_axis(step_x, true, out);
+        encode_long_axis(step_y, true, out);
+        rem_x -= step_x;
+        rem_y -= step_y;
     }
 
-    if !is_jump && (-64..=63).contains(&rem) {
-        out.push((rem as u8) & 0x7F);
+    if !is_jump && (-63..=62).contains(&rem_x) && (-63..=62).contains(&rem_y) {
+        out.push((rem_x as u8) & 0x7F);
+        out.push((rem_y as u8) & 0x7F);
     } else {
-        // PEC long-form flags: bit7 = long, bit4 = jump, bit5 = trim.
-        // Jumps are emitted with the jump flag (0x10), not the trim flag (0x20),
-        // matching libpes/pyembroidery; the machine trims on jumps by itself.
-        let flag = if is_jump { 0x90 } else { 0x80 };
-        let val = (rem as u16) & 0x0FFF;
-        out.push(flag | ((val >> 8) as u8));
-        out.push((val & 0xFF) as u8);
+        encode_long_axis(rem_x, is_jump, out);
+        encode_long_axis(rem_y, is_jump, out);
     }
 }
 
@@ -827,14 +837,13 @@ fn encode_pec_stitches(stitches: &[Stitch], origin_x: i32, origin_y: i32) -> Vec
         let dy = s.y - cur_y;
         let is_jump = s.kind == StitchKind::Jump;
 
-        encode_delta(dx, is_jump, &mut out);
-        encode_delta(dy, is_jump, &mut out);
+        encode_pec_pair(dx, dy, is_jump, &mut out);
 
         cur_x = s.x;
         cur_y = s.y;
     }
 
-    out.push(0xFF);
+    out.extend_from_slice(&[0xFF, 0x00]);
     out
 }
 

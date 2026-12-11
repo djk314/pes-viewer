@@ -15,6 +15,77 @@ export const PEC_STITCH_OFFSET = PEC_HEADER_LEN + 20;
 
 export const PES_VERSIONS: readonly PesVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
+const PEC_THREAD_NAMES: readonly string[] = [
+  'Prussian Blue',
+  'Blue',
+  'Teal Green',
+  'Cornflower Blue',
+  'Red',
+  'Reddish Brown',
+  'Magenta',
+  'Light Lilac',
+  'Lilac',
+  'Mint Green',
+  'Deep Gold',
+  'Orange',
+  'Yellow',
+  'Lime Green',
+  'Brass',
+  'Silver',
+  'Russet Brown',
+  'Cream Brown',
+  'Pewter',
+  'Black',
+  'Ultramarine',
+  'Royal Purple',
+  'Dark Gray',
+  'Dark Brown',
+  'Deep Rose',
+  'Light Brown',
+  'Salmon Pink',
+  'Vermilion',
+  'White',
+  'Violet',
+  'Seacrest',
+  'Sky Blue',
+  'Pumpkin',
+  'Cream Yellow',
+  'Khaki',
+  'Clay Brown',
+  'Leaf Green',
+  'Peacock Blue',
+  'Gray',
+  'Warm Gray',
+  'Dark Olive',
+  'Flesh Pink',
+  'Pink',
+  'Deep Green',
+  'Lavender',
+  'Wisteria Violet',
+  'Beige',
+  'Carmine',
+  'Amber Red',
+  'Olive Green',
+  'Dark Fuchsia',
+  'Tangerine',
+  'Light Blue',
+  'Emerald Green',
+  'Purple',
+  'Moss Green',
+  'Flesh Pink',
+  'Harvest Gold',
+  'Electric Blue',
+  'Lemon Yellow',
+  'Fresh Green',
+  'Orange',
+  'Cream Yellow',
+  'Applique',
+];
+
+function pecThreadName(pecIndex: number): string {
+  return PEC_THREAD_NAMES[pecIndex - 1] ?? 'Thread';
+}
+
 export function pesMagic(ver: PesVersion): string {
   switch (ver) {
     case 1:
@@ -40,7 +111,14 @@ export function pesMagic(ver: PesVersion): string {
 
 export function pesVersionLabel(ver: PesVersion): string {
   const m = pesMagic(ver);
-  const note = ver >= 7 ? ', v6 layout' : '';
+  const note =
+    ver === 1
+      ? ' (DRAWings / universal)'
+      : ver === 6
+        ? ' (DRAWings / PE-Design)'
+        : ver >= 7
+          ? ', v6 layout'
+          : '';
   return `PES v${ver} (${m}${note})`;
 }
 
@@ -156,8 +234,10 @@ export function parsePes(data: Uint8Array): { stitches: Stitch[]; palette: numbe
     palette = Array.from(pec.subarray(49, 49 + n));
   }
 
-  const pecView = new DataView(pec.buffer, pec.byteOffset, pec.byteLength);
-  const thumbOff = pecView.getUint16(PEC_HEADER_LEN + 2, true);
+  const thumbOff =
+    pec[PEC_HEADER_LEN + 2] |
+    (pec[PEC_HEADER_LEN + 3] << 8) |
+    (pec[PEC_HEADER_LEN + 4] << 16);
   let end = pec.length;
   if (thumbOff > 20 && PEC_HEADER_LEN + thumbOff <= pec.length) {
     end = PEC_HEADER_LEN + thumbOff;
@@ -180,8 +260,14 @@ class ByteWriter {
   u8(v: number) {
     this.buf.push(v & 0xff);
   }
+  i16(v: number) {
+    this.buf.push(v & 0xff, (v >> 8) & 0xff);
+  }
   u16(v: number) {
     this.buf.push(v & 0xff, (v >> 8) & 0xff);
+  }
+  u24(v: number) {
+    this.buf.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff);
   }
   u32(v: number) {
     this.buf.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff);
@@ -207,10 +293,22 @@ class ByteWriter {
     this.u8(clean.length);
     this.raw(clean);
   }
+  str16(s: string) {
+    const clean: number[] = [];
+    for (let i = 0; i < s.length && clean.length < 65535; i++) {
+      const code = s.charCodeAt(i);
+      clean.push(code >= 0x20 && code <= 0x7e ? code : 0x5f);
+    }
+    this.u16(clean.length);
+    this.raw(clean);
+  }
 }
 
 const HOOP_W_MM = 130;
 const HOOP_H_MM = 180;
+const HOOP_W_TENTH_MM = 1300;
+const HOOP_H_TENTH_MM = 1800;
+const MAX_SEWSEG_POINTS = 65000;
 
 function writeHoop(w: ByteWriter) {
   w.u16(HOOP_W_MM);
@@ -241,13 +339,13 @@ function writeColourList(w: ByteWriter, palette: number[]) {
     w.u8(rgb[2]);
     w.u8(0);
     w.u32(0x0a);
-    w.str8('');
-    w.str8('');
-    w.str8('');
+    w.str8(pecThreadName(idx));
+    w.str8('Brother');
+    w.str8('Brother');
   }
 }
 
-function writeTailV5V6(w: ByteWriter, palette: number[]) {
+function writeTailV5V6(w: ByteWriter, palette: number[], objectCount: number) {
   w.u8(0);
   for (const v of [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]) {
     w.f32(v);
@@ -256,26 +354,205 @@ function writeTailV5V6(w: ByteWriter, palette: number[]) {
   w.u16(0);
   w.u16(0);
   writeColourList(w, palette);
-  w.u16(0);
+  w.u16(objectCount);
 }
 
-function pesHeaderBody(ver: PesVersion, palette: number[], name: string): Uint8Array {
+interface SewSegSegment {
+  isJump: boolean;
+  block: number;
+  colorCode: number;
+  points: [number, number][];
+}
+
+function buildCEmbOneCSewSeg(
+  w: ByteWriter,
+  stitches: Stitch[],
+  palette: number[],
+  usePecColorIndices: boolean,
+): number {
+  if (stitches.length === 0 || palette.length === 0) {
+    w.u16(0x0000);
+    w.u16(0x0000);
+    return 0;
+  }
+
+  let minX = Number.MAX_SAFE_INTEGER;
+  let minY = Number.MAX_SAFE_INTEGER;
+  let maxX = Number.MIN_SAFE_INTEGER;
+  let maxY = Number.MIN_SAFE_INTEGER;
+  for (const s of stitches) {
+    if (s.x < minX) minX = s.x;
+    if (s.y < minY) minY = s.y;
+    if (s.x > maxX) maxX = s.x;
+    if (s.y > maxY) maxY = s.y;
+  }
+  const width = Math.max(0, maxX - minX);
+  const height = Math.max(0, maxY - minY);
+  if (width > 32767 || height > 32767) {
+    throw new Error('design is larger than 3276 mm; PES cannot store it');
+  }
+
+  const adjustX = minX;
+  const adjustY = maxY;
+  const toSeg = (x: number, y: number): [number, number] => [
+    Math.max(-32768, Math.min(32767, Math.round(x - adjustX))),
+    Math.max(-32768, Math.min(32767, Math.round(y - adjustY))),
+  ];
+
+  const segments: SewSegSegment[] = [];
+  let curX = minX;
+  let curY = minY;
+  let i = 0;
+
+  while (i < stitches.length) {
+    const block = Math.min(stitches[i].block, palette.length - 1);
+    const kind = stitches[i].kind;
+    const colorCode = usePecColorIndices ? palette[block] : block;
+
+    let j = i + 1;
+    while (
+      j < stitches.length &&
+      Math.min(stitches[j].block, palette.length - 1) === block &&
+      stitches[j].kind === kind
+    ) {
+      j += 1;
+    }
+
+    if (kind === 'jump') {
+      const last = stitches[j - 1];
+      segments.push({
+        isJump: true,
+        block,
+        colorCode,
+        points: [toSeg(curX, curY), toSeg(last.x, last.y)],
+      });
+      curX = last.x;
+      curY = last.y;
+    } else {
+      const pts: [number, number][] = [];
+      for (let k = i; k < j; k++) {
+        pts.push(toSeg(stitches[k].x, stitches[k].y));
+      }
+      const last = stitches[j - 1];
+      curX = last.x;
+      curY = last.y;
+      for (let off = 0; off < pts.length; off += MAX_SEWSEG_POINTS) {
+        segments.push({
+          isJump: false,
+          block,
+          colorCode,
+          points: pts.slice(off, off + MAX_SEWSEG_POINTS),
+        });
+      }
+    }
+    i = j;
+  }
+
+  if (segments.length > 65535) {
+    throw new Error('design exceeds maximum CSewSeg segment count (65535)');
+  }
+
+  const colorlog: [number, number][] = [];
+  let prevBlock = -1;
+  for (let secIdx = 0; secIdx < segments.length; secIdx++) {
+    const seg = segments[secIdx];
+    if (prevBlock !== seg.block) {
+      colorlog.push([secIdx, seg.colorCode]);
+      prevBlock = seg.block;
+    }
+  }
+
+  // Object start control code
+  w.u16(0xffff);
+  w.u16(0x0000);
+
+  // CEmbOne header
+  w.str16('CEmbOne');
+  for (let k = 0; k < 8; k++) {
+    w.u16(0);
+  }
+  const transX = 350 + HOOP_W_TENTH_MM * 0.5 - width * 0.5;
+  const transY = 100 + HOOP_H_TENTH_MM * 0.5 + height * 0.5;
+  for (const v of [1.0, 0.0, 0.0, 1.0, transX, transY]) {
+    w.f32(v);
+  }
+  w.u16(1);
+  w.i16(0);
+  w.i16(0);
+  w.u16(width);
+  w.u16(height);
+  for (let k = 0; k < 8; k++) w.u8(0);
+  w.u16(segments.length);
+
+  // CEmbOne -> CSewSeg control code
+  w.u16(0xffff);
+  w.u16(0x0000);
+
+  // CSewSeg
+  w.str16('CSewSeg');
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx];
+    if (idx > 0) {
+      w.u16(0x8003);
+    }
+    w.u16(seg.isJump ? 1 : 0);
+    w.u16(seg.colorCode);
+    w.u16(seg.points.length);
+    for (const [px, py] of seg.points) {
+      w.i16(px);
+      w.i16(py);
+    }
+  }
+  w.u16(colorlog.length);
+  for (const [secIdx, colCode] of colorlog) {
+    w.u16(secIdx);
+    w.u16(colCode);
+  }
+
+  // End of objects control code
+  w.u16(0x0000);
+  w.u16(0x0000);
+
+  return colorlog.length;
+}
+
+function writeOrderData(w: ByteWriter, colorlogLen: number) {
+  w.u32(0);
+  w.u32(0);
+  for (let idx = 0; idx < colorlogLen; idx++) {
+    w.u32(idx);
+    w.u32(0);
+  }
+}
+
+function pesHeaderBody(
+  ver: PesVersion,
+  stitches: Stitch[],
+  palette: number[],
+  name: string,
+): Uint8Array {
   const w = new ByteWriter();
+  const objCount = stitches.length === 0 ? 0 : 1;
   switch (ver) {
     case 1:
       w.u16(1);
       w.u16(1);
-      w.u16(0);
+      w.u16(objCount);
+      buildCEmbOneCSewSeg(w, stitches, palette, true);
       break;
     case 2:
       writeHoop(w);
       writePageFieldsV2V3(w);
+      w.u16(0x0000);
+      w.u16(0x0000);
       break;
     case 3:
       w.u16(1);
       w.ascii('01');
       writeHoop(w);
       writePageFieldsV2V3(w);
+      w.u16(0x0000);
+      w.u16(0x0000);
       break;
     case 4:
       w.u16(1);
@@ -289,9 +566,10 @@ function pesHeaderBody(ver: PesVersion, palette: number[], name: string): Uint8A
       }
       w.u8(1);
       for (let i = 0; i < 7; i++) w.u8(0);
-      w.u16(1);
+      w.u16(objCount);
+      buildCEmbOneCSewSeg(w, stitches, palette, true);
       break;
-    case 5:
+    case 5: {
       w.u16(1);
       w.ascii('01');
       writeDescriptions(w, name);
@@ -300,42 +578,83 @@ function pesHeaderBody(ver: PesVersion, palette: number[], name: string): Uint8A
       for (const v of [0, 7, 19, 0, 1, 0, 100, 1, 0]) {
         w.u16(v);
       }
-      writeTailV5V6(w, palette);
+      writeTailV5V6(w, palette, objCount);
+      const colorlogLen = buildCEmbOneCSewSeg(w, stitches, palette, false);
+      if (objCount > 0) {
+        writeOrderData(w, colorlogLen);
+      }
       break;
+    }
     case 6:
     case 7:
     case 8:
-    case 9:
+    case 9: {
       w.u16(1);
-      w.ascii('01');
+      w.ascii('02');
       writeDescriptions(w, name);
       w.u16(0);
       w.u16(0);
       writeHoop(w);
-      for (const v of [0, 200, 200, 100, 100, 100, 7, 19, 0, 1, 0, 15, 1, 0]) {
+      for (const v of [0, 200, 200, 100, 100, 100, 7, 19, 0, 1, 0, 100, 1, 0]) {
         w.u16(v);
       }
-      writeTailV5V6(w, palette);
+      writeTailV5V6(w, palette, objCount);
+      const colorlogLen = buildCEmbOneCSewSeg(w, stitches, palette, false);
+      if (objCount > 0) {
+        writeOrderData(w, colorlogLen);
+      }
       break;
+    }
   }
   return new Uint8Array(w.buf);
 }
 
-function encodeDelta(d: number, isJump: boolean, out: number[]): void {
-  let rem = Math.round(d);
-  while (Math.abs(rem) > 2047) {
-    const step = Math.sign(rem) * 2047;
-    encodeDelta(step, true, out);
-    rem -= step;
+function writePesAddendum(out: ByteWriter, palette: number[], trailingZero: boolean) {
+  out.u8(palette.length === 0 ? 0xff : palette.length - 1);
+  out.raw(palette);
+  const written = 1 + palette.length;
+  for (let i = written; i < 128; i++) {
+    out.u8(0x20);
+  }
+  for (let p = 0; p < palette.length; p++) {
+    for (let i = 0; i < 0x90; i++) out.u8(0x00);
+  }
+  for (const idx of palette) {
+    const rgb = threadRgb(idx);
+    out.u8(rgb[0]);
+    out.u8(rgb[1]);
+    out.u8(rgb[2]);
+  }
+  if (trailingZero) {
+    out.u16(0x0000);
+  }
+}
+
+function encodeLongAxis(d: number, isJump: boolean, out: number[]): void {
+  const flag = isJump ? 0x90 : 0x80;
+  const val = Math.round(d) & 0x0fff;
+  out.push(flag | ((val >> 8) & 0x0f));
+  out.push(val & 0xff);
+}
+
+function encodePecPair(dx: number, dy: number, isJump: boolean, out: number[]): void {
+  let remX = Math.round(dx);
+  let remY = Math.round(dy);
+  while (Math.abs(remX) > 2047 || Math.abs(remY) > 2047) {
+    const stepX = Math.max(-2047, Math.min(2047, remX));
+    const stepY = Math.max(-2047, Math.min(2047, remY));
+    encodeLongAxis(stepX, true, out);
+    encodeLongAxis(stepY, true, out);
+    remX -= stepX;
+    remY -= stepY;
   }
 
-  if (!isJump && rem >= -64 && rem <= 63) {
-    out.push(rem & 0x7f);
+  if (!isJump && remX >= -63 && remX <= 62 && remY >= -63 && remY <= 62) {
+    out.push(remX & 0x7f);
+    out.push(remY & 0x7f);
   } else {
-    const flag = isJump ? 0x90 : 0x80;
-    const val = rem & 0x0fff;
-    out.push(flag | ((val >> 8) & 0x0f));
-    out.push(val & 0xff);
+    encodeLongAxis(remX, isJump, out);
+    encodeLongAxis(remY, isJump, out);
   }
 }
 
@@ -361,13 +680,12 @@ export function encodePecStitches(
     const dy = s.y - curY;
     const isJump = s.kind === 'jump';
 
-    encodeDelta(dx, isJump, out);
-    encodeDelta(dy, isJump, out);
+    encodePecPair(dx, dy, isJump, out);
 
     curX = s.x;
     curY = s.y;
   }
-  out.push(0xff);
+  out.push(0xff, 0x00);
   return new Uint8Array(out);
 }
 
@@ -450,14 +768,15 @@ function buildPec(stitches: Stitch[], palette: number[], name: string): Uint8Arr
     pec.u8(0x20);
   }
 
-  if (20 + body.length > 65535) {
-    throw new Error('stitch data exceeds 64 KiB; the PEC thumbnail offset is 16-bit');
-  }
   const thumbOffset = 20 + body.length;
+  if (thumbOffset > 0xffffff) {
+    throw new Error('stitch data exceeds 16 MiB PEC limit');
+  }
   pec.u16(0x0000);
-  pec.u16(thumbOffset);
-  pec.u16(0x3100);
-  pec.u16(0xf0ff);
+  pec.u24(thumbOffset);
+  pec.u8(0x31);
+  pec.u8(0xff);
+  pec.u8(0xf0);
   pec.u16(width);
   pec.u16(height);
   pec.u16(0x01e0);
@@ -480,18 +799,22 @@ export function buildPes(
   name: string,
 ): Uint8Array {
   const pec = buildPec(stitches, palette, name);
-  const body = pesHeaderBody(ver, palette, name);
+  const body = pesHeaderBody(ver, stitches, palette, name);
   const pecOffset = 12 + body.length;
 
-  const out = new Uint8Array(pecOffset + pec.length);
-  const magic = pesMagic(ver);
-  for (let i = 0; i < 8; i++) {
-    out[i] = magic.charCodeAt(i);
+  const writer = new ByteWriter();
+  writer.ascii(pesMagic(ver));
+  writer.u32(pecOffset);
+  writer.raw(body);
+  writer.raw(pec);
+
+  if (ver === 5) {
+    writePesAddendum(writer, palette, false);
+  } else if (ver >= 6) {
+    writePesAddendum(writer, palette, true);
   }
-  new DataView(out.buffer).setUint32(8, pecOffset, true);
-  out.set(body, 12);
-  out.set(pec, pecOffset);
-  return out;
+
+  return new Uint8Array(writer.buf);
 }
 
 export function exportPes(
